@@ -12,6 +12,11 @@ import { issueProof, MAX_PROOF, verifyProof } from './receipt/guide-proof.js';
 import { buildGuide, differences, extractMedia } from './reader/navigation.js';
 import { checkTicket, inspectPages, repairList, visibleText } from './reader/reader-desk.js';
 import { loadFile, loadJSON, storeFile } from './reader/local-files.js';
+import {
+  issueSmallParcel, verifySmallParcel, readSmallText, readSmallMedia,
+  recordReading, readSmallRequest, SMALL_MARK, SMALL_CAP,
+} from './dispatch/small-parcel.js';
+import { reconcileCatalogs, parseCatalog } from './dispatch/reconcile.js';
 
 const usage = [
   'make-volume SPEC_JSON OUTPUT',
@@ -34,6 +39,12 @@ const usage = [
   'index PROOF NOTE_LIST TOPIC_LIST',
   'topic PROOF NOTE_LIST TOPIC_LIST PHRASE',
   'station PROOF STATION FIRST_PAGE LAST_PAGE',
+  'small-pack EDITION PARCELS REQUEST OUTPUT',
+  'small-verify PACKET',
+  'small-read PACKET',
+  'small-media PACKET VOLUME KEY OUTPUT',
+  'reading-record PACKET OBSERVER OUTPUT [AT_MS]',
+  'catalog-check EXPECTED_CATALOG RECEIVED_CATALOG',
 ];
 
 function expectArgs(args:string[], size:number) {
@@ -107,6 +118,58 @@ export async function run(cmd:string|undefined,args:string[]) {
     const guide = buildGuide(edition,parcels);
     return {id:guide.id,...guide.outcome,issuesToResolve:repairList(guide)};
   }
+  if (cmd==='small-pack') {
+    expectArgs(args,4);
+    const edition = await loadJSON(args[0]!);
+    const parcels = await loadParcels(args[1]!);
+    const request = readSmallRequest(await loadJSON(args[2]!));
+    const output = issueSmallParcel(edition,parcels,request);
+    await storeFile(args[3]!,output);
+    const report = verifySmallParcel(output);
+    return {bytes:output.length,packet:report.id,marker:report.marker,access:report.access,
+      groupBytes:report.declaredGroupBytes,ratio:report.ratio,withinThreeQuarters:report.withinThreeQuarters};
+  }
+  if (cmd==='small-verify') {
+    expectArgs(args,1);
+    return verifySmallParcel(await loadFile(args[0]!,SMALL_CAP));
+  }
+  if (cmd==='small-read') {
+    expectArgs(args,1);
+    return readSmallText(await loadFile(args[0]!,SMALL_CAP));
+  }
+  if (cmd==='small-media') {
+    expectArgs(args,4);
+    const raw = await loadFile(args[0]!,SMALL_CAP);
+    const output = readSmallMedia(raw,args[1]!,number(args[2]!));
+    await storeFile(args[3]!,output);
+    return {bytes:output.length};
+  }
+  if (cmd==='reading-record') {
+    if (args.length!==3 && args.length!==4) {
+      throw new RangeError('阅读记录命令参数个数不符');
+    }
+    const report = verifySmallParcel(await loadFile(args[0]!,SMALL_CAP));
+    let at: number | undefined;
+    if (args[3]!==undefined) {
+      if (!/^\d{1,16}$/.test(args[3]!)) {
+        throw new RangeError('阅读记录时间要求为非负整数毫秒');
+      }
+      at = Number(args[3]);
+      if (!Number.isSafeInteger(at)) {
+        throw new RangeError('阅读记录时间超出安全整数范围');
+      }
+    }
+    const record = recordReading(report,args[1]!,at);
+    const output = Buffer.from(JSON.stringify(record,null,2)+'\n','utf8');
+    await storeFile(args[2]!,output);
+    return {bytes:output.length,id:record.id,access:record.access};
+  }
+  if (cmd==='catalog-check') {
+    expectArgs(args,2);
+    const expected = parseCatalog(await loadJSON(args[0]!));
+    const received = parseCatalog(await loadJSON(args[1]!));
+    return reconcileCatalogs(expected,received);
+  }
   if (cmd==='make-film') {
     expectArgs(args,2);
     const specs=await loadJSON(args[0]!);
@@ -170,10 +233,16 @@ export async function run(cmd:string|undefined,args:string[]) {
     throw new RangeError('未识别的导览命令：'+cmd);
   }
   expectArgs(args,counts[cmd]!);
-  const proof = verifyProof(await loadFile(args[0]!,MAX_PROOF));
   if (cmd==='verify') {
+    // 同一 verify 命令同时打开旧版 GPR1 整包凭据与新版 GSP1 小件。
+    const raw = await loadFile(args[0]!,SMALL_CAP);
+    if (raw.subarray(0,SMALL_MARK.length).equals(SMALL_MARK)) {
+      return verifySmallParcel(raw);
+    }
+    const proof = verifyProof(raw);
     return {id:proof.id,claims:proof.claims,...proof.guide.outcome};
   }
+  const proof = verifyProof(await loadFile(args[0]!,MAX_PROOF));
   if (cmd==='lookup') {
     const revision=number(args[1]!);
     const kind=args[2];

@@ -9,7 +9,9 @@
   "scripts": {
     "build": "node node_modules/typescript/bin/tsc -p tsconfig.json",
     "test": "npm run build && node --test dist/tests/*.test.js",
-    "acceptance": "npm run build && node dist/examples/acceptance.js"
+    "acceptance": "npm run build && node dist/examples/acceptance.js && node dist/examples/dispatch-acceptance.js",
+    "acceptance:baseline": "npm run build && node dist/examples/acceptance.js",
+    "acceptance:dispatch": "npm run build && node dist/examples/dispatch-acceptance.js"
   },
   "devDependencies": {
     "@types/node": "22.15.3",

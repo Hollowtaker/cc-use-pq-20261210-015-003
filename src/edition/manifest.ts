@@ -8,11 +8,20 @@ export interface PrintEntry {
   supporting: Link[];
 }
 
+export type Necessity = 'required' | 'reference';
+
 export interface Link {
   volume: string;
   key: number;
   kind: 'chapter' | 'caption' | 'media';
   digest: string;
+  /**
+   * 该资料对入口交接的必要性：
+   * required 为入口导览必需（缺失时只能记录阅读）；
+   * reference 为本站仅供参考（缺失时仍可开放正文）。
+   * 未登记时按类目取默认：正文与影像必需，图注仅供参考。
+   */
+  necessity?: Necessity;
 }
 
 export interface Edition {
@@ -47,7 +56,14 @@ function checkedLink(input: Link, volumes: Set<string>): Link {
   if (!['chapter','caption','media'].includes(kind) || !/^[a-f0-9]{64}$/.test(digest)) {
     throw new RangeError('版面引用缺少类目或有效摘要');
   }
-  return {volume,key:range(key,1,65535,'条号'),kind,digest};
+  const link: Link = {volume, key: range(key,1,65535,'条号'), kind, digest};
+  if (input.necessity!==undefined) {
+    if (input.necessity!=='required' && input.necessity!=='reference') {
+      throw new RangeError('版面引用的必要性标记无效');
+    }
+    link.necessity = input.necessity;
+  }
+  return link;
 }
 
 function unique<T>(items: T[], key: (item:T)=>string, problem: string) {
